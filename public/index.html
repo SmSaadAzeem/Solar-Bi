@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<script>
+(async () => {
+  try {
+    const res = await fetch('/auth/me', { credentials: 'include' });
+    if (!res.ok) {
+      window.location.href = '/login.html';
+      return;
+    }
+    const user = await res.json();
+    const map = { installer: '/installer/dashboard.html', customer: '/customer/dashboard.html', admin: '/admin/dashboard.html' };
+    window.location.href = map[user.role] || '/login.html';
+  } catch {
+    window.location.href = '/login.html';
+  }
+})();
+</script>
+</head>
+<body></body>
+</html>

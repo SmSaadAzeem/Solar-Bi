@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Reports - Solar BI</title>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="sidebar-logo">Solar BI</div>
+      <nav class="sidebar-nav">
+        <a href="/installer/dashboard.html">Dashboard</a>
+        <a href="/installer/plants.html">Plants</a>
+        <a href="/installer/upload.html">Upload Data</a>
+        <a href="/installer/customers.html">Customers</a>
+        <a href="/installer/reports.html" class="active">Reports</a>
+      </nav>
+      <nav class="sidebar-nav" style="flex: 0;">
+        <a href="#" onclick="api.logout().then(() => window.location.href='/login.html')">Sign Out</a>
+      </nav>
+    </aside>
+
+    <main class="main-content">
+      <div id="status-banner" class="status-banner"></div>
+      
+      <header class="top-bar">
+        <h1 class="page-title">Reports</h1>
+      </header>
+      
+      <div class="content-area" style="display: flex; gap: 2rem; height: calc(100vh - 150px);">
+        <!-- Left Panel: Controls & History -->
+        <div style="width: 300px; display: flex; flex-direction: column; gap: 1.5rem;">
+          <div class="card" style="padding: 1rem; margin: 0;">
+            <div class="form-group">
+              <label class="form-label">Plant</label>
+              <select id="plant-select" class="form-select" onchange="loadAvailableDates()"></select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Target Date</label>
+              <input type="date" id="date-select" class="form-input">
+            </div>
+            <div style="display: flex; gap: 0.5rem;">
+              <button class="btn btn-primary" style="flex: 1;" onclick="fetchOrGenerateReport(false)" id="load-btn">Load</button>
+              <button class="btn btn-secondary" style="flex: 1;" onclick="fetchOrGenerateReport(true)" id="gen-btn" title="Force generate new report">Generate</button>
+            </div>
+          </div>
+          
+          <div class="card" style="flex: 1; margin: 0; display: flex; flex-direction: column; overflow: hidden; padding: 1rem;">
+            <h3 style="font-size: 1rem; margin-bottom: 1rem; border-bottom: 1px solid var(--border-color); padding-bottom: 0.5rem;">Available Reports</h3>
+            <div id="history-list" style="overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 0.5rem;">
+              <!-- Loaded via JS -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Panel: Report View -->
+        <div class="card" style="flex: 1; margin: 0; display: flex; flex-direction: column; padding: 0; overflow: hidden;">
+          <div style="padding: 1rem; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center; background: var(--surface-glass);">
+            <h3 style="margin: 0;" id="report-title">Select a plant and date</h3>
+            <button class="btn btn-sm btn-primary" id="download-pdf-btn" style="display: none;" onclick="downloadPdf()">Download PDF</button>
+          </div>
+          <div style="flex: 1; background: #fff; overflow: hidden; position: relative;">
+            <div id="empty-report" style="position: absolute; inset: 0; display: flex; justify-content: center; align-items: center; background: var(--bg-color); color: var(--text-muted);">No report loaded.</div>
+            <iframe id="report-frame" style="width: 100%; height: 100%; border: none; display: none;"></iframe>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script>
+    let currentReportId = null;
+    let isLocked = false;
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      const user = await requireAuth('installer');
+      if (!user) return;
+      
+      const dashboard = await api.get('/installer/dashboard');
+      if (dashboard.ok && dashboard.data.statusBanner) {
+        const status = dashboard.data.statusBanner;
+        const banner = document.getElementById('status-banner');
+        banner.className = `status-banner status-banner-${status.status}`;
+        banner.innerHTML = status.status === 'locked' ? `⚠️ ${status.message}` : status.message;
+        if (status.status === 'locked') {
+          isLocked = true;
+          document.getElementById('gen-btn').disabled = true;
+          document.getElementById('gen-btn').title = 'Account locked';
+        }
+      }
+      
+      const pRes = await api.get('/installer/plants');
+      const sel = document.getElementById('plant-select');
+      if (pRes.ok) {
+        const plants = pRes.data.plants || [];
+        if (plants.length > 0) {
+          sel.innerHTML = plants.map(p => `<option value="${p.id}">${p.name}</option>`).join('');
+          
+          const urlParams = new URLSearchParams(window.location.search);
+          const pId = urlParams.get('plantId');
+          const rDate = urlParams.get('date');
+          
+          if (pId) sel.value = pId;
+          if (rDate) document.getElementById('date-select').value = rDate;
+          
+          await loadAvailableDates();
+          if (rDate) await fetchOrGenerateReport(false);
+        } else {
+          sel.innerHTML = '<option value="">No plants available</option>';
+        }
+      } else {
+        sel.innerHTML = '<option value="">Error loading plants</option>';
+      }
+    });
+
+    async function loadAvailableDates() {
+      const pid = document.getElementById('plant-select').value;
+      if (!pid) return;
+      
+      const res = await api.get(`/installer/plants/${pid}/reports`);
+      const list = document.getElementById('history-list');
+      
+      if (res.ok && res.data.length > 0) {
+        list.innerHTML = res.data.map(r => `
+          <div style="padding: 0.5rem; background: var(--surface-glass); border-radius: 4px; cursor: pointer; border-left: 2px solid var(--primary-color);" onclick="selectHistory('${r.reportDate}')">
+            ${formatDate(r.reportDate)}
+          </div>
+        `).join('');
+      } else {
+        list.innerHTML = '<div class="empty-state">No reports generated yet.</div>';
+      }
+    }
+
+    function selectHistory(date) {
+      document.getElementById('date-select').value = date;
+      fetchOrGenerateReport(false);
+    }
+
+    async function fetchOrGenerateReport(forceGenerate) {
+      const pid = document.getElementById('plant-select').value;
+      const date = document.getElementById('date-select').value;
+      if (!pid || !date) return showToast('Select plant and date', 'error');
+
+      const btn = forceGenerate ? document.getElementById('gen-btn') : document.getElementById('load-btn');
+      setLoading(btn, true);
+
+      let reportId = null;
+
+      if (!forceGenerate) {
+        // Try to fetch existing
+        const listRes = await api.get(`/installer/plants/${pid}/reports?date=${date}`);
+        if (listRes.ok && listRes.data.length > 0) {
+          reportId = listRes.data[0].id;
+        }
+      }
+
+      if (!reportId) {
+        if (isLocked) {
+          setLoading(btn, false);
+          return showToast('Account locked. Cannot generate new reports.', 'error');
+        }
+        // Generate new
+        const genRes = await api.post(`/installer/plants/${pid}/reports`, { date });
+        if (!genRes.ok) {
+          setLoading(btn, false);
+          return showToast(genRes.data?.message || 'Error generating report (check if data exists)', 'error');
+        }
+        reportId = genRes.data.reportId;
+        loadAvailableDates(); // refresh history
+      }
+
+      // Load HTML
+      const htmlRes = await api.get(`/installer/reports/${reportId}`);
+      setLoading(btn, false);
+
+      if (htmlRes.ok) {
+        currentReportId = reportId;
+        document.getElementById('report-title').textContent = `Report for ${formatDate(date)}`;
+        document.getElementById('empty-report').style.display = 'none';
+        const frame = document.getElementById('report-frame');
+        frame.style.display = 'block';
+        frame.srcdoc = htmlRes.data;
+        document.getElementById('download-pdf-btn').style.display = 'inline-block';
+      } else {
+        showToast('Error loading HTML report', 'error');
+      }
+    }
+
+    async function downloadPdf() {
+      if (!currentReportId) return;
+      const btn = document.getElementById('download-pdf-btn');
+      setLoading(btn, true);
+      
+      try {
+        const resp = await fetch(`/installer/reports/${currentReportId}/pdf`, { method: 'POST', credentials: 'include' });
+        if (resp.ok) {
+          const blob = await resp.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url; 
+          a.download = `SolarReport_${document.getElementById('date-select').value}.pdf`;
+          a.click();
+          URL.revokeObjectURL(url);
+        } else {
+          showToast('PDF generation failed', 'error');
+        }
+      } catch (err) {
+        showToast('Download error', 'error');
+      }
+      setLoading(btn, false);
+    }
+  </script>
+</body>
+</html>

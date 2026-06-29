@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Mappings - Solar BI</title>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="sidebar-logo">Solar BI <span style="color:#ef4444; font-size:1rem;">ADMIN</span></div>
+      <nav class="sidebar-nav">
+        <a href="/admin/dashboard.html">Dashboard & Installers</a>
+        <a href="/admin/mappings.html" class="active">Mappings Review</a>
+      </nav>
+      <nav class="sidebar-nav" style="flex: 0;">
+        <a href="#" onclick="api.logout().then(() => window.location.href='/login.html')">Sign Out</a>
+      </nav>
+    </aside>
+
+    <main class="main-content">
+      <header class="top-bar">
+        <h1 class="page-title">Format Mappings Review</h1>
+      </header>
+      
+      <div class="content-area">
+        <div class="card">
+          <div class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Hash</th>
+                  <th>Installer</th>
+                  <th>Status</th>
+                  <th>Uses</th>
+                  <th>Last Used</th>
+                  <th style="text-align: right;">Action</th>
+                </tr>
+              </thead>
+              <tbody id="mappings-body">
+                <tr><td colspan="6" class="empty-state">Loading...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', async () => {
+      const user = await requireAuth('admin');
+      if (!user) return;
+      loadMappings();
+    });
+
+    async function loadMappings() {
+      const res = await api.get('/admin/mappings');
+      const tbody = document.getElementById('mappings-body');
+      
+      if (res.ok) {
+        const mappings = res.data.mappings || [];
+        if (mappings.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="6" class="empty-state">No mappings recorded yet.</td></tr>`;
+          return;
+        }
+        
+        tbody.innerHTML = mappings.map(m => {
+          const isGlobal = m.promoted === 1 || !m.installerId;
+          const statusBadge = !m.confirmedAt 
+            ? `<span class="badge badge-trial">Unconfirmed</span>`
+            : (isGlobal ? `<span class="badge badge-active">Global</span>` : `<span class="badge" style="background: rgba(255,255,255,0.1);">Private</span>`);
+          
+          let btn = '';
+          if (m.confirmedAt && !isGlobal) {
+            btn = `<button class="btn btn-sm btn-primary" onclick="promoteMapping('${m.id}')">Promote to Global</button>`;
+          }
+          
+          return `
+            <tr style="border-left: ${!m.confirmedAt ? '4px solid var(--warning-color)' : 'none'};">
+              <td><code title="${m.headerHash}">${m.headerHash.substring(0,8)}...</code></td>
+              <td>${m.installerName || 'System'}</td>
+              <td>${statusBadge}</td>
+              <td>${m.timesUsed}</td>
+              <td>${formatDate(m.lastUsedAt)}</td>
+              <td style="text-align: right;">${btn}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+
+    async function promoteMapping(id) {
+      if (!confirm('Promote this mapping to Global? It will apply to all future uploads with this format.')) return;
+      const res = await api.post(`/admin/mappings/${id}/promote`);
+      if (res.ok) {
+        showToast('Mapping promoted');
+        loadMappings();
+      } else {
+        showToast('Error promoting', 'error');
+      }
+    }
+  </script>
+</body>
+</html>

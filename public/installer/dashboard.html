@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Dashboard - Solar BI</title>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="sidebar-logo">Solar BI</div>
+      <nav class="sidebar-nav">
+        <a href="/installer/dashboard.html" class="active">Dashboard</a>
+        <a href="/installer/plants.html">Plants</a>
+        <a href="/installer/upload.html">Upload Data</a>
+        <a href="/installer/customers.html">Customers</a>
+        <a href="/installer/reports.html">Reports</a>
+      </nav>
+      <nav class="sidebar-nav" style="flex: 0;">
+        <a href="#" onclick="api.logout().then(() => window.location.href='/login.html')">Sign Out</a>
+      </nav>
+    </aside>
+
+    <main class="main-content">
+      <div id="status-banner" class="status-banner"></div>
+      
+      <header class="top-bar">
+        <h1 class="page-title" id="welcome-text">Good morning</h1>
+        <div><span id="current-date"></span></div>
+      </header>
+      
+      <div class="content-area">
+        <div class="kpi-grid">
+          <div class="card kpi-card">
+            <div class="kpi-value" id="kpi-plants">-</div>
+            <div class="kpi-label">Total Plants</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-value" id="kpi-customers">-</div>
+            <div class="kpi-label">Total Customers</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-value" id="kpi-reports">-</div>
+            <div class="kpi-label">Reports This Month</div>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 1.5rem; margin-bottom: 2rem;">
+          <div class="card card-glass" style="flex: 1; text-align: center; cursor: pointer; transition: 0.2s;" onclick="window.location.href='/installer/upload.html'" onmouseover="this.style.transform='translateY(-4px)'" onmouseout="this.style.transform='none'">
+            <h3 style="color: var(--primary-color);">+ Upload New CSV</h3>
+            <p style="color: var(--text-muted); font-size: 0.875rem;">Process data and generate reports</p>
+          </div>
+          <div class="card card-glass" style="flex: 1; text-align: center; cursor: pointer; transition: 0.2s;" onclick="window.location.href='/installer/plants.html'" onmouseover="this.style.transform='translateY(-4px)'" onmouseout="this.style.transform='none'">
+            <h3 style="color: var(--success-color);">+ Add New Plant</h3>
+            <p style="color: var(--text-muted); font-size: 0.875rem;">Register a new solar installation</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 style="margin-bottom: 1rem;">Recent Reports</h2>
+          <div class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Plant</th>
+                  <th>Report Date</th>
+                  <th>Generated At</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="recent-reports-body">
+                <tr><td colspan="4" class="empty-state">Loading...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', async () => {
+      const user = await requireAuth('installer');
+      if (!user) return;
+      
+      document.getElementById('welcome-text').textContent = `Good morning, ${user.name}`;
+      document.getElementById('current-date').textContent = formatDate(new Date().toISOString());
+
+      const res = await api.get('/installer/dashboard');
+      if (res.ok) {
+        document.getElementById('kpi-plants').textContent = res.data.plants || 0;
+        document.getElementById('kpi-customers').textContent = res.data.customers || 0;
+        document.getElementById('kpi-reports').textContent = res.data.recentReports?.length || 0;
+        
+        const banner = document.getElementById('status-banner');
+        const status = res.data.statusBanner;
+        if (status) {
+          banner.className = `status-banner status-banner-${status.status}`;
+          banner.innerHTML = status.status === 'locked' 
+            ? `⚠️ ${status.message}` 
+            : status.message;
+            
+          if (status.status === 'locked') {
+            document.documentElement.style.setProperty('--primary-color', 'var(--text-muted)');
+          }
+        }
+
+        const tbody = document.getElementById('recent-reports-body');
+        if (res.data.recentReports && res.data.recentReports.length > 0) {
+          tbody.innerHTML = res.data.recentReports.map(r => `
+            <tr>
+              <td><strong>${r.plantName}</strong></td>
+              <td>${formatDate(r.reportDate)}</td>
+              <td>${formatDate(r.generatedAt)}</td>
+              <td>
+                <button class="btn btn-sm btn-ghost" onclick="window.location.href='/installer/reports.html?plantId=${r.plantId}&date=${r.reportDate}'">View</button>
+              </td>
+            </tr>
+          `).join('');
+        } else {
+          tbody.innerHTML = `<tr><td colspan="4" class="empty-state">No recent reports found.</td></tr>`;
+        }
+      }
+    });
+  </script>
+</body>
+</html>

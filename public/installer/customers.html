@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Customers - Solar BI</title>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="sidebar-logo">Solar BI</div>
+      <nav class="sidebar-nav">
+        <a href="/installer/dashboard.html">Dashboard</a>
+        <a href="/installer/plants.html">Plants</a>
+        <a href="/installer/upload.html">Upload Data</a>
+        <a href="/installer/customers.html" class="active">Customers</a>
+        <a href="/installer/reports.html">Reports</a>
+      </nav>
+      <nav class="sidebar-nav" style="flex: 0;">
+        <a href="#" onclick="api.logout().then(() => window.location.href='/login.html')">Sign Out</a>
+      </nav>
+    </aside>
+
+    <main class="main-content">
+      <div id="status-banner" class="status-banner"></div>
+      
+      <header class="top-bar">
+        <h1 class="page-title">Customers</h1>
+        <button class="btn btn-primary" onclick="openCustomerModal()">+ Add Customer</button>
+      </header>
+      
+      <div class="content-area">
+        <div class="card">
+          <div class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Plants Assigned</th>
+                  <th>Created</th>
+                  <th style="text-align: right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="customers-body">
+                <tr><td colspan="5" class="empty-state">Loading...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script>
+    let customersList = [];
+    let plantsList = [];
+    
+    document.addEventListener('DOMContentLoaded', async () => {
+      const user = await requireAuth('installer');
+      if (!user) return;
+      
+      const dashboard = await api.get('/installer/dashboard');
+      if (dashboard.ok && dashboard.data.statusBanner) {
+        const status = dashboard.data.statusBanner;
+        const banner = document.getElementById('status-banner');
+        banner.className = `status-banner status-banner-${status.status}`;
+        banner.innerHTML = status.status === 'locked' ? `⚠️ ${status.message}` : status.message;
+      }
+      
+      await Promise.all([loadCustomers(), loadPlants()]);
+    });
+
+    async function loadPlants() {
+      const res = await api.get('/installer/plants');
+      if(res.ok) plantsList = res.data.plants || [];
+    }
+
+    async function loadCustomers() {
+      const res = await api.get('/installer/customers');
+      const tbody = document.getElementById('customers-body');
+      if (res.ok) {
+        customersList = res.data.customers || [];
+        if (customersList.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" class="empty-state">No customers added yet.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = customersList.map(c => `
+          <tr>
+            <td><strong>${c.name}</strong></td>
+            <td>${c.email}</td>
+            <td><span class="badge" style="background: rgba(59,130,246,0.2); color: var(--primary-color);">${c.plantsCount || 0}</span></td>
+            <td>${formatDate(c.createdAt)}</td>
+            <td style="text-align: right;">
+              <button class="btn btn-sm btn-secondary" onclick="openAssignModal('${c.id}')">Manage Plants</button>
+              <button class="btn btn-sm btn-ghost" onclick="openCustomerModal('${c.id}')">Edit</button>
+              <button class="btn btn-sm btn-ghost" onclick="deleteCustomer('${c.id}')" style="color: var(--danger-color);">Delete</button>
+            </td>
+          </tr>
+        `).join('');
+      }
+    }
+
+    function openCustomerModal(id = null) {
+      const c = id ? customersList.find(x => x.id === id) : {};
+      showModal({
+        title: id ? 'Edit Customer' : 'Add Customer',
+        contentHtml: `
+          <div class="form-group"><label class="form-label">Name</label><input type="text" id="c-name" class="form-input" value="${c.name||''}"></div>
+          <div class="form-group"><label class="form-label">Email (used for login)</label><input type="email" id="c-email" class="form-input" value="${c.email||''}"></div>
+          <div class="form-group"><label class="form-label">Password ${id?'(leave blank to keep current)':''}</label><input type="password" id="c-pwd" class="form-input"></div>
+          <p style="font-size: 0.75rem; color: var(--text-muted); margin-top: 1rem;">Note: You must share the password with the customer securely. No automated emails are sent.</p>
+        `,
+        confirmText: 'Save',
+        onConfirm: async () => {
+          const body = {
+            name: document.getElementById('c-name').value,
+            email: document.getElementById('c-email').value,
+          };
+          const pwd = document.getElementById('c-pwd').value;
+          if (pwd) body.password = pwd;
+          
+          let res;
+          if (id) res = await api.put('/installer/customers/' + id, body);
+          else res = await api.post('/installer/customers', body);
+          
+          if (res.ok) {
+            closeModal();
+            showToast('Customer saved');
+            loadCustomers();
+          } else showToast(res.data?.message || 'Error saving', 'error');
+        }
+      });
+    }
+
+    async function openAssignModal(customerId) {
+      const c = customersList.find(x => x.id === customerId);
+      const res = await api.get(`/installer/customers/${customerId}/plants`);
+      let assignedIds = [];
+      if (res.ok) assignedIds = res.data.map(p => p.plantId);
+      
+      let opts = plantsList.map(p => `
+        <label style="display: block; padding: 0.75rem; border: 1px solid var(--border-color); border-radius: 8px; margin-bottom: 0.5rem; cursor: pointer; background: var(--surface-glass);">
+          <input type="checkbox" class="plant-chk" value="${p.id}" ${assignedIds.includes(p.id) ? 'checked' : ''}>
+          <strong style="margin-left: 0.5rem;">${p.name}</strong> <span style="color: var(--text-muted); font-size: 0.875rem;">(${p.location || p.brand || ''})</span>
+        </label>
+      `).join('');
+      
+      if (plantsList.length === 0) opts = '<p class="empty-state">No plants available to assign.</p>';
+
+      showModal({
+        title: `Assign Plants for ${c.name}`,
+        contentHtml: `<div style="max-height: 300px; overflow-y: auto;">${opts}</div>`,
+        confirmText: 'Save Assignments',
+        onConfirm: async () => {
+          // This is a naive implementation: clear all and add selected. In a real app, calculate diff.
+          // For now we'll just iterate
+          const checks = document.querySelectorAll('.plant-chk');
+          for (const chk of checks) {
+            if (chk.checked && !assignedIds.includes(chk.value)) {
+              await api.post(`/installer/customers/${customerId}/plants`, { plantId: chk.value });
+            } else if (!chk.checked && assignedIds.includes(chk.value)) {
+              await api.delete(`/installer/customers/${customerId}/plants/${chk.value}`);
+            }
+          }
+          closeModal();
+          showToast('Assignments updated');
+          loadCustomers(); // refresh plant count
+        }
+      });
+    }
+
+    function deleteCustomer(id) {
+      showModal({
+        title: 'Delete Customer',
+        message: 'Are you sure? They will lose access immediately.',
+        confirmText: 'Delete',
+        confirmClass: 'btn-danger',
+        onConfirm: async () => {
+          const res = await api.delete('/installer/customers/' + id);
+          if (res.ok) {
+            closeModal();
+            showToast('Deleted');
+            loadCustomers();
+          } else showToast('Error deleting', 'error');
+        }
+      });
+    }
+  </script>
+</body>
+</html>

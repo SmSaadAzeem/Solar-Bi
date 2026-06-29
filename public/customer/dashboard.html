@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Customer Dashboard - Solar BI</title>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="sidebar-logo">Solar BI</div>
+      <nav class="sidebar-nav">
+        <a href="/customer/dashboard.html" class="active">My Plants</a>
+        <a href="/customer/reports.html">Reports</a>
+      </nav>
+      <nav class="sidebar-nav" style="flex: 0;">
+        <a href="#" onclick="api.logout().then(() => window.location.href='/login.html')">Sign Out</a>
+      </nav>
+    </aside>
+
+    <main class="main-content">
+      <header class="top-bar">
+        <h1 class="page-title" id="welcome-text">Welcome</h1>
+        <div><span id="current-date"></span></div>
+      </header>
+      
+      <div class="content-area">
+        <h2 style="margin-bottom: 1.5rem;">My Solar Plants</h2>
+        <div id="plants-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1.5rem; margin-bottom: 3rem;">
+          <div class="empty-state" style="grid-column: 1 / -1;">Loading...</div>
+        </div>
+
+        <h2 style="margin-bottom: 1.5rem;">Recent Reports</h2>
+        <div class="card">
+          <div class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Plant</th>
+                  <th>Report Date</th>
+                  <th>Generated At</th>
+                  <th style="text-align: right;">Action</th>
+                </tr>
+              </thead>
+              <tbody id="recent-reports-body">
+                <tr><td colspan="4" class="empty-state">Loading...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', async () => {
+      const user = await requireAuth('customer');
+      if (!user) return;
+      
+      document.getElementById('welcome-text').textContent = `Welcome, ${user.name}`;
+      document.getElementById('current-date').textContent = formatDate(new Date().toISOString());
+
+      const res = await api.get('/customer/dashboard');
+      if (res.ok) {
+        const pGrid = document.getElementById('plants-grid');
+        if (res.data.plants && res.data.plants.length > 0) {
+          pGrid.innerHTML = res.data.plants.map(p => `
+            <div class="card card-glass">
+              <h3 style="color: var(--primary-color); margin-bottom: 0.5rem;">${p.name}</h3>
+              <div style="color: var(--text-muted); font-size: 0.875rem; margin-bottom: 1.5rem;">📍 ${p.location || 'Location not specified'}</div>
+              <button class="btn btn-sm btn-primary" onclick="window.location.href='/customer/reports.html?plantId=${p.id}'" style="width: 100%;">View Reports</button>
+            </div>
+          `).join('');
+        } else {
+          pGrid.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">No plants assigned to your account yet.</div>`;
+        }
+
+        const tbody = document.getElementById('recent-reports-body');
+        if (res.data.recentReports && res.data.recentReports.length > 0) {
+          tbody.innerHTML = res.data.recentReports.map(r => `
+            <tr>
+              <td><strong>${r.plantName}</strong></td>
+              <td>${formatDate(r.reportDate)}</td>
+              <td>${formatDate(r.generatedAt)}</td>
+              <td style="text-align: right;">
+                <button class="btn btn-sm btn-secondary" onclick="window.location.href='/customer/reports.html?plantId=${r.plantId}&date=${r.reportDate}'">View</button>
+              </td>
+            </tr>
+          `).join('');
+        } else {
+          tbody.innerHTML = `<tr><td colspan="4" class="empty-state">No recent reports found.</td></tr>`;
+        }
+      }
+    });
+  </script>
+</body>
+</html>

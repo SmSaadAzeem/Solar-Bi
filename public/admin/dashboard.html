@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Admin Dashboard - Solar BI</title>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="sidebar-logo">Solar BI <span style="color:#ef4444; font-size:1rem;">ADMIN</span></div>
+      <nav class="sidebar-nav">
+        <a href="/admin/dashboard.html" class="active">Dashboard & Installers</a>
+        <a href="/admin/mappings.html">Mappings Review</a>
+      </nav>
+      <nav class="sidebar-nav" style="flex: 0;">
+        <a href="#" onclick="api.logout().then(() => window.location.href='/login.html')">Sign Out</a>
+      </nav>
+    </aside>
+
+    <main class="main-content">
+      <header class="top-bar">
+        <h1 class="page-title">Admin Dashboard</h1>
+        <button class="btn btn-primary" onclick="openAddInstallerModal()">+ Add Installer</button>
+      </header>
+      
+      <div class="content-area">
+        <div class="kpi-grid">
+          <div class="card kpi-card"><div class="kpi-value" id="kpi-total">-</div><div class="kpi-label">Total Installers</div></div>
+          <div class="card kpi-card"><div class="kpi-value" style="color:var(--success-color);" id="kpi-active">-</div><div class="kpi-label">Active</div></div>
+          <div class="card kpi-card"><div class="kpi-value" style="color:var(--warning-color);" id="kpi-trial">-</div><div class="kpi-label">Trial</div></div>
+          <div class="card kpi-card"><div class="kpi-value" style="color:var(--danger-color);" id="kpi-locked">-</div><div class="kpi-label">Locked</div></div>
+        </div>
+
+        <div class="card">
+          <h2 style="margin-bottom: 1rem;">Installers</h2>
+          <div class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Status</th>
+                  <th>Trial Ends</th>
+                  <th>Paid Until</th>
+                  <th>Days Left</th>
+                  <th style="text-align: right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="installers-body">
+                <tr><td colspan="7" class="empty-state">Loading...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        
+        <div class="card">
+          <h2 style="margin-bottom: 1rem;">Recent Payments</h2>
+          <div class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Installer</th>
+                  <th>Amount (PKR)</th>
+                  <th>Method</th>
+                  <th>Paid At</th>
+                  <th>Period Ends</th>
+                </tr>
+              </thead>
+              <tbody id="payments-body">
+                <tr><td colspan="5" class="empty-state">Loading...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script>
+    let installersList = [];
+    
+    document.addEventListener('DOMContentLoaded', async () => {
+      const user = await requireAuth('admin');
+      if (!user) return;
+      loadDashboard();
+      loadInstallers();
+      loadPayments();
+    });
+
+    async function loadDashboard() {
+      const res = await api.get('/admin/dashboard');
+      if (res.ok) {
+        document.getElementById('kpi-total').textContent = res.data.totalInstallers || 0;
+        document.getElementById('kpi-active').textContent = res.data.active || 0;
+        document.getElementById('kpi-trial').textContent = res.data.trial || 0;
+        document.getElementById('kpi-locked').textContent = res.data.locked || 0;
+      }
+    }
+
+    async function loadInstallers() {
+      const res = await api.get('/admin/installers');
+      const tbody = document.getElementById('installers-body');
+      if (res.ok) {
+        installersList = res.data.installers || [];
+        if (installersList.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="7" class="empty-state">No installers found.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = installersList.map(i => {
+          const badgeClass = i.status === 'locked' ? 'badge-locked' : (i.status === 'trial' ? 'badge-trial' : 'badge-active');
+          return `
+            <tr>
+              <td><strong>${i.name}</strong></td>
+              <td>${i.email}</td>
+              <td><span class="badge ${badgeClass}">${i.status}</span></td>
+              <td>${formatDate(i.trialEndsAt)}</td>
+              <td>${i.paidUntil ? formatDate(i.paidUntil) : '-'}</td>
+              <td>${i.daysRemaining !== null ? i.daysRemaining : '-'}</td>
+              <td style="text-align: right;">
+                <button class="btn btn-sm btn-primary" onclick="openPaymentModal('${i.id}')">Record Payment</button>
+                <button class="btn btn-sm btn-ghost" onclick="deleteInstaller('${i.id}')" style="color: var(--danger-color);">Delete</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+
+    async function loadPayments() {
+      const res = await api.get('/admin/payments');
+      const tbody = document.getElementById('payments-body');
+      if (res.ok) {
+        const payments = res.data.payments || [];
+        if (payments.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" class="empty-state">No payments recorded.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = payments.map(p => `
+          <tr>
+            <td><strong>${p.installerName}</strong></td>
+            <td>Rs. ${p.amount.toLocaleString()}</td>
+            <td>${p.method.replace('_', ' ').toUpperCase()}</td>
+            <td>${formatDate(p.paidAt)}</td>
+            <td>${formatDate(p.periodEnd)}</td>
+          </tr>
+        `).join('');
+      }
+    }
+
+    function openAddInstallerModal() {
+      showModal({
+        title: 'Add Installer',
+        contentHtml: `
+          <div class="form-group"><label class="form-label">Name</label><input type="text" id="i-name" class="form-input"></div>
+          <div class="form-group"><label class="form-label">Email</label><input type="email" id="i-email" class="form-input"></div>
+          <div class="form-group"><label class="form-label">Password</label><input type="password" id="i-pwd" class="form-input"></div>
+        `,
+        confirmText: 'Create',
+        onConfirm: async () => {
+          const body = {
+            name: document.getElementById('i-name').value,
+            email: document.getElementById('i-email').value,
+            password: document.getElementById('i-pwd').value
+          };
+          const res = await api.post('/admin/installers', body);
+          if (res.ok) {
+            closeModal();
+            showToast('Installer created');
+            loadInstallers();
+            loadDashboard();
+          } else showToast(res.data?.message || 'Error', 'error');
+        }
+      });
+    }
+
+    function openPaymentModal(installerId) {
+      const i = installersList.find(x => x.id === installerId);
+      showModal({
+        title: `Record Payment for ${i.name}`,
+        contentHtml: `
+          <div class="form-group"><label class="form-label">Amount (PKR)</label><input type="number" id="pay-amt" class="form-input"></div>
+          <div class="form-group"><label class="form-label">Method</label>
+            <select id="pay-method" class="form-select">
+              <option value="bank_transfer">Bank Transfer</option>
+              <option value="jazzcash">JazzCash</option>
+              <option value="easypaisa">Easypaisa</option>
+              <option value="cash">Cash</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div class="form-group"><label class="form-label">Payment Date</label><input type="date" id="pay-date" class="form-input" value="${new Date().toISOString().split('T')[0]}"></div>
+          <div class="form-group"><label class="form-label">Period End (Paid Until)</label><input type="date" id="pay-end" class="form-input"></div>
+          <div class="form-group"><label class="form-label">Notes</label><input type="text" id="pay-notes" class="form-input"></div>
+        `,
+        confirmText: 'Record Payment',
+        onConfirm: async () => {
+          const body = {
+            installerId: installerId,
+            amount: parseFloat(document.getElementById('pay-amt').value),
+            method: document.getElementById('pay-method').value,
+            paidAt: document.getElementById('pay-date').value,
+            periodStart: new Date().toISOString(), // simple default
+            periodEnd: document.getElementById('pay-end').value,
+            notes: document.getElementById('pay-notes').value
+          };
+          const res = await api.post('/admin/payments', body);
+          if (res.ok) {
+            closeModal();
+            showToast('Payment recorded');
+            loadInstallers();
+            loadDashboard();
+            loadPayments();
+          } else showToast(res.data?.message || 'Error', 'error');
+        }
+      });
+    }
+
+    function deleteInstaller(id) {
+      showModal({
+        title: 'Delete Installer',
+        message: 'Are you sure? This deletes ALL their plants, customers, and reports.',
+        confirmText: 'Delete',
+        confirmClass: 'btn-danger',
+        onConfirm: async () => {
+          const res = await api.delete('/admin/installers/' + id);
+          if (res.ok) {
+            closeModal();
+            showToast('Deleted');
+            loadInstallers();
+            loadDashboard();
+          } else showToast('Error deleting', 'error');
+        }
+      });
+    }
+  </script>
+</body>
+</html>

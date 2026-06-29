@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Upload Data - Solar BI</title>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="sidebar-logo">Solar BI</div>
+      <nav class="sidebar-nav">
+        <a href="/installer/dashboard.html">Dashboard</a>
+        <a href="/installer/plants.html">Plants</a>
+        <a href="/installer/upload.html" class="active">Upload Data</a>
+        <a href="/installer/customers.html">Customers</a>
+        <a href="/installer/reports.html">Reports</a>
+      </nav>
+      <nav class="sidebar-nav" style="flex: 0;">
+        <a href="#" onclick="api.logout().then(() => window.location.href='/login.html')">Sign Out</a>
+      </nav>
+    </aside>
+
+    <main class="main-content">
+      <div id="status-banner" class="status-banner"></div>
+      
+      <header class="top-bar">
+        <h1 class="page-title">Upload Inverter Data</h1>
+      </header>
+      
+      <div class="content-area">
+        <div class="card" style="max-width: 800px; margin: 0 auto;">
+          <div class="form-group">
+            <label class="form-label">Select Plant</label>
+            <select id="plant-select" class="form-select"></select>
+          </div>
+
+          <div class="drop-zone" id="drop-zone" style="margin-top: 2rem;">
+            <div style="font-size: 3rem; margin-bottom: 1rem;">📄</div>
+            <h3>Drag & drop your CSV file here</h3>
+            <p style="margin-top: 0.5rem;">or click to browse</p>
+            <input type="file" id="file-input" accept=".csv" style="display: none;">
+          </div>
+          <div id="file-name" style="text-align: center; margin-top: 1rem; font-weight: 500; color: var(--primary-color);"></div>
+
+          <div style="text-align: center; margin-top: 2rem;">
+            <button class="btn btn-primary" id="upload-btn" onclick="handleUpload()" disabled style="width: 200px;">Upload & Analyze</button>
+          </div>
+        </div>
+
+        <div id="results-area" style="max-width: 800px; margin: 2rem auto; display: none;"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script>
+    let selectedFile = null;
+    let pendingMappingId = null;
+    const canFields = ['dailyYieldKwh', 'phaseVoltage_1', 'phaseVoltage_2', 'phaseVoltage_3', 'phaseCurrent_1', 'phaseCurrent_2', 'phaseCurrent_3', 'inverterTemp', 'prRatio', 'acFrequency', 'dcInputPower', 'acOutputPower', 'timestamp'];
+    let isLocked = false;
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      const user = await requireAuth('installer');
+      if (!user) return;
+      
+      const dashboard = await api.get('/installer/dashboard');
+      if (dashboard.ok && dashboard.data.statusBanner) {
+        const status = dashboard.data.statusBanner;
+        const banner = document.getElementById('status-banner');
+        banner.className = `status-banner status-banner-${status.status}`;
+        banner.innerHTML = status.status === 'locked' ? `⚠️ ${status.message}` : status.message;
+        if (status.status === 'locked') {
+          isLocked = true;
+          document.getElementById('upload-btn').textContent = 'Account Locked';
+        }
+      }
+      
+      const pRes = await api.get('/installer/plants');
+      if (pRes.ok) {
+        const sel = document.getElementById('plant-select');
+        const plants = pRes.data.plants || [];
+        if (plants.length === 0) {
+          sel.innerHTML = '<option value="">No plants available. Add one first.</option>';
+        } else {
+          sel.innerHTML = plants.map(p => `<option value="${p.id}">${p.name} (${p.brand||'Unknown'})</option>`).join('');
+          const urlParams = new URLSearchParams(window.location.search);
+          const pId = urlParams.get('plantId');
+          if (pId) sel.value = pId;
+        }
+      }
+
+      const dz = document.getElementById('drop-zone');
+      const fi = document.getElementById('file-input');
+      dz.onclick = () => fi.click();
+      fi.onchange = e => { if(e.target.files.length>0) setFile(e.target.files[0]); };
+      dz.ondragover = e => { e.preventDefault(); dz.classList.add('active'); };
+      dz.ondragleave = () => dz.classList.remove('active');
+      dz.ondrop = e => {
+        e.preventDefault();
+        dz.classList.remove('active');
+        if (e.dataTransfer.files.length>0 && e.dataTransfer.files[0].name.endsWith('.csv')) {
+          setFile(e.dataTransfer.files[0]);
+        } else {
+          showToast('Please upload a .csv file', 'error');
+        }
+      };
+    });
+
+    function setFile(file) {
+      selectedFile = file;
+      document.getElementById('file-name').textContent = 'Selected: ' + file.name;
+      if (!isLocked && document.getElementById('plant-select').value) {
+        document.getElementById('upload-btn').disabled = false;
+      }
+    }
+
+    async function handleUpload() {
+      if (!selectedFile) return;
+      const pid = document.getElementById('plant-select').value;
+      if (!pid) return showToast('Select a plant first', 'error');
+      
+      const btn = document.getElementById('upload-btn');
+      setLoading(btn, true);
+      
+      const fd = new FormData();
+      fd.append('csv', selectedFile);
+      
+      const res = await api.upload(`/installer/plants/${pid}/upload`, fd);
+      setLoading(btn, false);
+      
+      const area = document.getElementById('results-area');
+      area.style.display = 'block';
+      
+      if (!res.ok) {
+        area.innerHTML = `<div class="card" style="border-left: 4px solid var(--danger-color);"><h3>Upload Failed</h3><p style="color:var(--danger-color)">${res.data?.message || res.error}</p></div>`;
+        return;
+      }
+      
+      const d = res.data;
+      if (d.status === 'mapped') {
+        area.innerHTML = `
+          <div class="card" style="border-left: 4px solid var(--success-color);">
+            <h3 style="color: var(--success-color);">✅ Success!</h3>
+            <p>Successfully imported <strong>${d.daysImported}</strong> days of data.</p>
+            <p style="color: var(--text-muted); font-size: 0.875rem; margin-top: 1rem;">Dates: ${d.dates.join(', ')}</p>
+            <button class="btn btn-primary" style="margin-top: 1.5rem;" onclick="window.location.href='/installer/reports.html?plantId=${pid}'">Go to Reports</button>
+          </div>
+        `;
+      } else if (d.status === 'needs_confirmation') {
+        pendingMappingId = d.mappingId;
+        renderConfirmUi(d);
+      }
+    }
+
+    function renderConfirmUi(data) {
+      const makeSelect = (selectedVal) => {
+        let opts = `<option value="IGNORE">IGNORE</option>`;
+        canFields.forEach(f => {
+          opts += `<option value="${f}" ${f===selectedVal?'selected':''}>${f}</option>`;
+        });
+        return `<select class="form-select map-select">${opts}</select>`;
+      };
+
+      let rows = '';
+      if (data.suggestedMapping) {
+        for (const [canonicalField, info] of Object.entries(data.suggestedMapping)) {
+          const conf = info.confidence || 0;
+          let color = conf > 0.8 ? 'var(--success-color)' : (conf > 0.5 ? 'var(--warning-color)' : 'var(--danger-color)');
+          rows += `
+            <tr data-source="${info.sourceCol}">
+              <td><code>${info.sourceCol}</code></td>
+              <td>${makeSelect(canonicalField)}</td>
+              <td><div style="height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; overflow: hidden; width: 60px;"><div style="height: 100%; width: ${conf*100}%; background: ${color};"></div></div></td>
+            </tr>
+          `;
+        }
+      }
+      
+      if (data.unmapped) {
+        data.unmapped.forEach(u => {
+          rows += `
+            <tr data-source="${u}">
+              <td><code style="color: var(--danger-color);">${u}</code></td>
+              <td>${makeSelect('IGNORE')}</td>
+              <td><span style="color: var(--danger-color); font-size: 0.75rem;">Unmapped</span></td>
+            </tr>
+          `;
+        });
+      }
+
+      const area = document.getElementById('results-area');
+      area.innerHTML = `
+        <div class="card" style="border-left: 4px solid var(--warning-color);">
+          <h3 style="color: var(--warning-color); margin-bottom: 0.5rem;">Mapping Confirmation Required</h3>
+          <p style="margin-bottom: 1.5rem;">We couldn't confidently map all columns automatically. Please confirm or correct the mapping below.</p>
+          <div class="table-wrapper">
+            <table>
+              <thead><tr><th>CSV Header</th><th>Map to Canonical Field</th><th>Confidence</th></tr></thead>
+              <tbody id="mapping-tbody">${rows}</tbody>
+            </table>
+          </div>
+          <div style="margin-top: 1.5rem; text-align: right;">
+            <button class="btn btn-primary" id="confirm-map-btn" onclick="confirmMapping()">Confirm & Import</button>
+          </div>
+        </div>
+      `;
+    }
+
+    async function confirmMapping() {
+      const pid = document.getElementById('plant-select').value;
+      const tbody = document.getElementById('mapping-tbody');
+      const trs = tbody.querySelectorAll('tr');
+      const finalMapping = {};
+      
+      trs.forEach(tr => {
+        const sourceCol = tr.dataset.source;
+        const targetVal = tr.querySelector('select').value;
+        if (targetVal !== 'IGNORE') {
+          finalMapping[targetVal] = { sourceCol }; // unit multiplier is handled backend
+        }
+      });
+      
+      const btn = document.getElementById('confirm-map-btn');
+      setLoading(btn, true);
+      
+      const res = await api.post(`/installer/plants/${pid}/upload/confirm`, { mappingId: pendingMappingId, confirmedMapping: finalMapping });
+      setLoading(btn, false);
+      
+      const area = document.getElementById('results-area');
+      if (res.ok) {
+        const d = res.data;
+        area.innerHTML = `
+          <div class="card" style="border-left: 4px solid var(--success-color);">
+            <h3 style="color: var(--success-color);">✅ Success!</h3>
+            <p>Mapping saved globally. Successfully imported <strong>${d.daysImported}</strong> days of data.</p>
+            <button class="btn btn-primary" style="margin-top: 1.5rem;" onclick="window.location.href='/installer/reports.html?plantId=${pid}'">Go to Reports</button>
+          </div>
+        `;
+      } else {
+        showToast(res.data?.message || 'Confirmation failed', 'error');
+      }
+    }
+  </script>
+</body>
+</html>
