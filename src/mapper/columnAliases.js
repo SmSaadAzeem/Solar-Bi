@@ -277,6 +277,7 @@ const COLUMN_ALIASES = {
     'performance ratio (%)',
     'pr ratio',
     'pr (%)',
+    'pr(%)',
     'pr',
     'performance index',
     'system performance ratio',

@@ -32,14 +32,14 @@
         <div class="card" style="max-width: 800px; margin: 0 auto;">
           <div class="form-group">
             <label class="form-label">Select Plant</label>
-            <select id="plant-select" class="form-select"></select>
+            <select id="plant-select" class="form-select" onchange="if(selectedFile && !isLocked && this.value) document.getElementById('upload-btn').disabled = false; else document.getElementById('upload-btn').disabled = true;"></select>
           </div>
 
           <div class="drop-zone" id="drop-zone" style="margin-top: 2rem;">
             <div style="font-size: 3rem; margin-bottom: 1rem;">📄</div>
-            <h3>Drag & drop your CSV file here</h3>
-            <p style="margin-top: 0.5rem;">or click to browse</p>
-            <input type="file" id="file-input" accept=".csv" style="display: none;">
+            <h3>Drag & drop your Data file here</h3>
+            <p style="margin-top: 0.5rem;">or <span style="color: var(--primary-color); cursor: pointer; text-decoration: underline;" onclick="document.getElementById('file-input').click()">click to browse</span></p>
+            <input type="file" id="file-input" accept=".csv, .xlsx, .xls" style="display: none;">
           </div>
           <div id="file-name" style="text-align: center; margin-top: 1rem; font-weight: 500; color: var(--primary-color);"></div>
 
@@ -99,10 +99,14 @@
       dz.ondrop = e => {
         e.preventDefault();
         dz.classList.remove('active');
-        if (e.dataTransfer.files.length>0 && e.dataTransfer.files[0].name.endsWith('.csv')) {
-          setFile(e.dataTransfer.files[0]);
-        } else {
-          showToast('Please upload a .csv file', 'error');
+        if (e.dataTransfer.files.length>0) {
+          const file = e.dataTransfer.files[0];
+          const name = file.name.toLowerCase();
+          if (name.endsWith('.csv') || name.endsWith('.xlsx') || name.endsWith('.xls')) {
+            setFile(file);
+          } else {
+            showToast('Please upload a .csv, .xlsx, or .xls file', 'error');
+          }
         }
       };
     });
@@ -196,7 +200,7 @@
           <p style="margin-bottom: 1.5rem;">We couldn't confidently map all columns automatically. Please confirm or correct the mapping below.</p>
           <div class="table-wrapper">
             <table>
-              <thead><tr><th>CSV Header</th><th>Map to Canonical Field</th><th>Confidence</th></tr></thead>
+              <thead><tr><th>CSV/Excel Header</th><th>Map to Canonical Field</th><th>Confidence</th></tr></thead>
               <tbody id="mapping-tbody">${rows}</tbody>
             </table>
           </div>
@@ -224,7 +228,7 @@
       const btn = document.getElementById('confirm-map-btn');
       setLoading(btn, true);
       
-      const res = await api.post(`/installer/plants/${pid}/upload/confirm`, { mappingId: pendingMappingId, confirmedMapping: finalMapping });
+      const res = await api.post(`/installer/mappings/${pendingMappingId}/confirm`, { finalMapping: finalMapping, plantId: pid });
       setLoading(btn, false);
       
       const area = document.getElementById('results-area');

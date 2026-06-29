@@ -248,7 +248,13 @@ function applyMapping(rows, mapping, plantId, mappingId) {
       const num = parseFloat(String(raw).replace(/,/g, ''));
       if (isNaN(num)) continue;
 
-      const val = num * multiplier;
+      let val = num * multiplier;
+      
+      // If PR ratio is > 2, it is almost certainly a percentage (e.g. 70.5) instead of a fraction (0.705).
+      // Normalize it to a fraction so downstream schema & reports work correctly.
+      if (field === 'prRatio' && val > 2) {
+        val = val / 100;
+      }
 
       if (bucket.sums[field] === undefined) {
         bucket.sums[field]   = 0;
@@ -325,28 +331,72 @@ function applyMapping(rows, mapping, plantId, mappingId) {
 // ─────────────────────────────────────────────────────────────────────────────
 // parseAndMap  — main entry point
 // ─────────────────────────────────────────────────────────────────────────────
+const xlsx = require('xlsx');
+
 /**
- * Parse a CSV buffer and attempt to map it to canonical readings.
+ * Parse a CSV/Excel buffer and attempt to map it to canonical readings.
  *
- * @param {Buffer} csvBuffer
+ * @param {Buffer} fileBuffer
  * @param {string} plantId
  * @param {string} installerId
+ * @param {string} [filename='']
  * @returns {object}
- *   { status: 'mapped', readings, mappingId }
- *   | { status: 'needs_confirmation', mappingId, suggestedMapping, unmapped, headers, sampleRow }
  */
-function parseAndMap(csvBuffer, plantId, installerId) {
-  // ── Parse CSV ──────────────────────────────────────────────────────────────
+function parseAndMap(fileBuffer, plantId, installerId, filename = '') {
+  // ── Parse CSV or Excel ──────────────────────────────────────────────────────
   let rows;
   try {
-    rows = parse(csvBuffer, {
-      columns:           true,
-      skip_empty_lines:  true,
-      trim:              true,
-      relax_column_count: true,
-    });
+    const isExcel = filename.toLowerCase().endsWith('.xlsx') || filename.toLowerCase().endsWith('.xls');
+    if (isExcel) {
+      const workbook = xlsx.read(fileBuffer, { type: 'buffer', cellDates: true });
+      const firstSheetName = workbook.SheetNames[0];
+      const worksheet = workbook.Sheets[firstSheetName];
+      
+      const rawRows = xlsx.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
+      let headerRowIndex = 0;
+      for (let i = 0; i < Math.min(rawRows.length, 20); i++) {
+        const row = rawRows[i];
+        if (!Array.isArray(row)) continue;
+        const validCells = row.filter(cell => typeof cell === 'string' && cell.trim() !== '');
+        if (validCells.length >= 3) {
+          const rowStr = row.join(' ').toLowerCase();
+          if (/(yield|time|date|voltage|current|power|energy)/.test(rowStr)) {
+            headerRowIndex = i;
+            break;
+          }
+        }
+      }
+
+      const actualHeaders = rawRows[headerRowIndex];
+      rows = [];
+      for (let i = headerRowIndex + 1; i < rawRows.length; i++) {
+        const rowArr = rawRows[i];
+        if (!Array.isArray(rowArr) || rowArr.length === 0) continue;
+        // Skip completely empty rows
+        if (rowArr.every(c => c === '' || c === undefined || c === null)) continue;
+        
+        const obj = {};
+        for (let j = 0; j < actualHeaders.length; j++) {
+          let key = actualHeaders[j];
+          if (typeof key === 'string') key = key.trim();
+          if (key) {
+            let val = rowArr[j];
+            if (typeof val === 'string') val = val.trim();
+            obj[key] = val !== undefined ? val : '';
+          }
+        }
+        rows.push(obj);
+      }
+    } else {
+      rows = parse(fileBuffer, {
+        columns:           true,
+        skip_empty_lines:  true,
+        trim:              true,
+        relax_column_count: true,
+      });
+    }
   } catch (err) {
-    throw new Error(`CSV parse error: ${err.message}`);
+    throw new Error(`Parse error: ${err.message}`);
   }
 
   if (!rows || rows.length === 0) {
@@ -381,14 +431,15 @@ function parseAndMap(csvBuffer, plantId, installerId) {
   // ── New format — run auto-mapper ───────────────────────────────────────────
   const { mapping, unmapped, confidence } = tryAutoMap(headers, rows[0]);
 
-  // Check if auto-map is "complete enough" for auto-accept:
-  // Must have dailyYieldKwh + at least one voltage + at least one current
+  // Must have dailyYieldKwh. We no longer strictly require voltage/current
+  // because some reports (like monthly PR reports) only provide yield and PR.
   const hasEnergy   = !!mapping['dailyYieldKwh'];
   const hasVoltage  = !!(mapping['phaseVoltage_1'] || mapping['phaseVoltage_2'] || mapping['phaseVoltage_3']);
   const hasCurrent  = !!(mapping['phaseCurrent_1'] || mapping['phaseCurrent_2'] || mapping['phaseCurrent_3']);
   const allHighConf = Object.values(confidence).every(s => s >= AUTO_ACCEPT);
 
-  const canAutoAccept = hasEnergy && hasVoltage && hasCurrent && allHighConf;
+  // If we have high confidence on what we DID map, and we at least have energy, auto-accept it!
+  const canAutoAccept = hasEnergy && allHighConf;
 
   if (canAutoAccept) {
     // Save as confirmed immediately
@@ -416,10 +467,12 @@ function parseAndMap(csvBuffer, plantId, installerId) {
     sampleRow: rows[0],
   });
 
-  // Persist the raw CSV buffer for later re-processing after confirmation
+  // Persist the raw buffer for later re-processing after confirmation
+  // We'll also save a simple metadata file so we know the original filename
   if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-  const pendingPath = path.join(UPLOADS_DIR, `${mappingId}_pending.csv`);
-  fs.writeFileSync(pendingPath, csvBuffer);
+  const pendingPath = path.join(UPLOADS_DIR, `${mappingId}_pending.dat`);
+  fs.writeFileSync(pendingPath, fileBuffer);
+  fs.writeFileSync(pendingPath + '.meta', filename);
 
   return {
     status:           'needs_confirmation',

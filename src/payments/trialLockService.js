@@ -18,7 +18,7 @@ const crypto              = require('crypto');
  */
 function daysBetween(from, to) {
   const ms = to.getTime() - from.getTime();
-  return Math.max(0, Math.ceil(ms / (1000 * 60 * 60 * 24)))
+  return Math.max(0, Math.ceil(ms / (1000 * 60 * 60 * 24)));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

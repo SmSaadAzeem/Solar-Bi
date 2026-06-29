@@ -17,7 +17,7 @@ function findByHash(headerHash) {
   const row = db.prepare(
     'SELECT * FROM formatMappings WHERE headerHash = ?'
   ).get(headerHash);
-  return row || null;
+  return row ? hydrate(row) : null;
 }
 
 /**

@@ -37,11 +37,15 @@ const upload = multer({
   fileFilter(_req, file, cb) {
     if (
       file.mimetype === 'text/csv' ||
-      file.originalname.toLowerCase().endsWith('.csv')
+      file.mimetype === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+      file.mimetype === 'application/vnd.ms-excel' ||
+      file.originalname.toLowerCase().endsWith('.csv') ||
+      file.originalname.toLowerCase().endsWith('.xlsx') ||
+      file.originalname.toLowerCase().endsWith('.xls')
     ) {
       cb(null, true);
     } else {
-      cb(new Error('Only .csv files are allowed.'));
+      cb(new Error('Only .csv, .xlsx, or .xls files are allowed.'));
     }
   },
 });
@@ -268,7 +272,7 @@ router.post('/plants/:plantId/upload', upload.single('csv'), (req, res) => {
     }
 
     const plant  = db.prepare('SELECT * FROM plants WHERE id = ?').get(req.params.plantId);
-    const result = parseAndMap(req.file.buffer, req.params.plantId, req.user.id);
+    const result = parseAndMap(req.file.buffer, req.params.plantId, req.user.id, req.file.originalname);
 
     if (result.status === 'mapped') {
       // Save readings immediately
@@ -317,15 +321,33 @@ router.post('/mappings/:mappingId/confirm', (req, res) => {
     // Confirm in registry
     formatRegistry.confirmMapping(mappingId, req.user.id, finalMapping);
 
-    // Read pending CSV and process
-    const pendingPath = path.join(UPLOADS_DIR, `${mappingId}_pending.csv`);
+    // Read pending file and process
+    const pendingPath = path.join(UPLOADS_DIR, `${mappingId}_pending.dat`);
     if (!fs.existsSync(pendingPath)) {
-      return res.status(404).json({ error: 'Pending CSV file not found. Please re-upload.' });
+      return res.status(404).json({ error: 'Pending file not found. Please re-upload.' });
     }
 
-    const csvBuffer = fs.readFileSync(pendingPath);
-    const { parse }  = require('csv-parse/sync');
-    const rows       = parse(csvBuffer, { columns: true, skip_empty_lines: true, trim: true, relax_column_count: true });
+    const fileBuffer = fs.readFileSync(pendingPath);
+    const filename   = fs.existsSync(pendingPath + '.meta') ? fs.readFileSync(pendingPath + '.meta', 'utf8') : '';
+    const isExcel    = filename.toLowerCase().endsWith('.xlsx') || filename.toLowerCase().endsWith('.xls');
+    
+    let rows;
+    if (isExcel) {
+      const xlsx = require('xlsx');
+      const workbook = xlsx.read(fileBuffer, { type: 'buffer', cellDates: true });
+      rows = xlsx.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { defval: '' });
+      rows = rows.map(r => {
+        const nr = {};
+        for (const [k, v] of Object.entries(r)) {
+          nr[k.trim()] = (typeof v === 'string') ? v.trim() : v;
+        }
+        return nr;
+      });
+    } else {
+      const { parse } = require('csv-parse/sync');
+      rows = parse(fileBuffer, { columns: true, skip_empty_lines: true, trim: true, relax_column_count: true });
+    }
+
     const { applyMapping: apply } = require('../mapper/columnMapper');
     const plant      = db.prepare('SELECT * FROM plants WHERE id = ?').get(plantId);
     const readings   = apply(rows, finalMapping, plantId, mappingId);
@@ -333,6 +355,7 @@ router.post('/mappings/:mappingId/confirm', (req, res) => {
 
     // Clean up pending file
     fs.unlinkSync(pendingPath);
+    if (fs.existsSync(pendingPath + '.meta')) fs.unlinkSync(pendingPath + '.meta');
 
     return res.json({ status: 'confirmed', saved: saved.length, readings: saved });
   } catch (err) {
